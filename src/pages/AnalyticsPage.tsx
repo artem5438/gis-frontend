@@ -16,6 +16,16 @@ function hectares(value: number): string {
   return `${amount(value)} га`
 }
 
+function rubles(value: number): string {
+  return `${amount(value)} руб.`
+}
+
+function meanArea(rows: AnalyticsCell[]): number {
+  const known = rows.reduce((sum, cell) => sum + cell.area_n, 0)
+  if (known <= 0) return 0
+  return rows.reduce((sum, cell) => sum + cell.area_ha, 0) / known
+}
+
 function useRise(target: number): number {
   const [value, setValue] = useState(0)
   useEffect(() => {
@@ -78,19 +88,22 @@ export default function AnalyticsPage() {
   const districtsWithPlots = new Set(filtered.filter((cell) => cell.count > 0).map((cell) => cell.district)).size
   const categoriesWithPlots = new Set(filtered.filter((cell) => cell.count > 0).map((cell) => cell.category)).size
 
-  const byDistrict = (pick: (cell: AnalyticsCell) => number): AnalyticsSlice[] =>
+  const byDistrict = (pick: (rows: AnalyticsCell[]) => number): AnalyticsSlice[] =>
     districts.map((item, index) => ({
       name: item.name,
       color: districtColors[index] ?? '#141414',
-      value: (cells ?? []).filter((cell) => cell.district === item.name).reduce((sum, cell) => sum + pick(cell), 0),
+      value: pick((cells ?? []).filter((cell) => cell.district === item.name)),
     }))
 
-  const byCategory = (pick: (cell: AnalyticsCell) => number): AnalyticsSlice[] =>
+  const byCategory = (pick: (rows: AnalyticsCell[]) => number): AnalyticsSlice[] =>
     landLegend.map((item) => ({
       name: item.title,
       color: item.stroke,
-      value: filtered.filter((cell) => cell.category === item.title).reduce((sum, cell) => sum + pick(cell), 0),
+      value: pick(filtered.filter((cell) => cell.category === item.title)),
     }))
+
+  const sumOf = (pick: (cell: AnalyticsCell) => number) => (rows: AnalyticsCell[]) =>
+    rows.reduce((sum, cell) => sum + pick(cell), 0)
 
   return (
     <main className="analytics-page">
@@ -139,10 +152,14 @@ export default function AnalyticsPage() {
           </div>
           <p className="analytics-note">Графики районов показывают все четыре района. Фильтр меняет числа и графики категорий.</p>
           <div className="analytics-grid">
-            <AnalyticsChart title="Участки по районам" slices={byDistrict((cell) => cell.count)} format={(value) => Math.round(value).toLocaleString('ru-RU')} />
-            <AnalyticsChart title="Участки по категориям" slices={byCategory((cell) => cell.count)} format={(value) => Math.round(value).toLocaleString('ru-RU')} initial="horizontal" />
-            <AnalyticsChart title="Площадь по районам" slices={byDistrict((cell) => cell.area_ha)} format={hectares} />
-            <AnalyticsChart title="Площадь по категориям" slices={byCategory((cell) => cell.area_ha)} format={hectares} initial="horizontal" />
+            <AnalyticsChart title="Участки по районам" slices={byDistrict(sumOf((cell) => cell.count))} format={(value) => Math.round(value).toLocaleString('ru-RU')} />
+            <AnalyticsChart title="Участки по категориям" slices={byCategory(sumOf((cell) => cell.count))} format={(value) => Math.round(value).toLocaleString('ru-RU')} initial="horizontal" />
+            <AnalyticsChart title="Площадь по районам" slices={byDistrict(sumOf((cell) => cell.area_ha))} format={hectares} />
+            <AnalyticsChart title="Площадь по категориям" slices={byCategory(sumOf((cell) => cell.area_ha))} format={hectares} initial="horizontal" />
+            <AnalyticsChart title="Средняя площадь по районам" slices={byDistrict(meanArea)} format={hectares} />
+            <AnalyticsChart title="Средняя площадь по категориям" slices={byCategory(meanArea)} format={hectares} initial="horizontal" />
+            <AnalyticsChart title="Кадастровая стоимость по районам" slices={byDistrict(sumOf((cell) => cell.cost_sum))} format={rubles} />
+            <AnalyticsChart title="Кадастровая стоимость по категориям" slices={byCategory(sumOf((cell) => cell.cost_sum))} format={rubles} initial="horizontal" />
           </div>
         </>
       ) : error ? null : (

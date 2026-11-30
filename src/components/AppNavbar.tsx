@@ -2,22 +2,25 @@ import { useState } from 'react'
 import { Container, Nav, Navbar } from 'react-bootstrap'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
+import { useNavGuard } from '../reports/navGuard'
 
 export default function AppNavbar() {
   const navigate = useNavigate()
   const location = useLocation()
   const auth = useAuth()
+  const guard = useNavGuard()
   const [expanded, setExpanded] = useState(false)
 
-  const leave = async () => {
+  const leave = () => {
     setExpanded(false)
-    await auth.logout()
-    navigate('/')
+    guard.ask(() => {
+      void auth.logout().then(() => navigate('/'))
+    })
   }
 
   const go = (path: string) => {
     setExpanded(false)
-    navigate(path)
+    guard.ask(() => navigate(path))
   }
 
   return (
@@ -83,7 +86,7 @@ export default function AppNavbar() {
                 >
                   {auth.account.full_name}
                 </button>
-                <button type="button" className="gis-nav-btn" onClick={() => void leave()}>
+                <button type="button" className="gis-nav-btn" onClick={leave}>
                   Выйти
                 </button>
               </>

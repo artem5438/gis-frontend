@@ -129,7 +129,7 @@ export function AssistantDialog({ tall, onDragStart, onClose, onReveal }: { tall
                 </p>
               ) : null}
               {line.plot ? (
-                <>
+                <div className="assistant-actions">
                   <button
                     type="button"
                     className="assistant-map"
@@ -142,7 +142,7 @@ export function AssistantDialog({ tall, onDragStart, onClose, onReveal }: { tall
                     Показать на карте
                   </button>
                   <ReportLaunch label="Сформировать отчёт" number={line.plot.number} />
-                </>
+                </div>
               ) : null}
             </div>
           ),

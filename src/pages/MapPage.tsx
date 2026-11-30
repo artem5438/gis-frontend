@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { createPortal } from 'react-dom'
 import type { Map as LeafletMap } from 'leaflet'
 import { Circle, CircleMarker, GeoJSON, MapContainer, Polygon, Polyline, TileLayer, Tooltip, useMap, useMapEvents } from 'react-leaflet'
 import type { LatLngBoundsExpression, PathOptions } from 'leaflet'
-import { catalogWalk, parcelAtPoint, parcelLayer, parcelQuarter, parcelStoredAtPoint, startCatalogWalk, type ParcelCard, type ParcelLayer, type ParcelQuarter, type WalkStatus } from '../auth/api'
+import { catalogWalk, parcelAtPoint, parcelLayer, parcelOutline, parcelQuarter, parcelStoredAtPoint, searchAddresses, startCatalogWalk, type AddressHit, type ParcelCard, type ParcelLayer, type ParcelQuarter, type WalkStatus } from '../auth/api'
 import AnalyticsChart, { type ChartKind } from '../components/AnalyticsChart'
 import { AssistantDock, useParcelFocus } from '../assistant/AssistantChat'
 import { useAuth } from '../auth/AuthContext'
@@ -80,26 +80,6 @@ function restingTool(verified: boolean): Tool {
   return verified ? 'parcel' : 'none'
 }
 
-function readDegrees(value: string): number {
-  return Number(value.trim().replace(',', '.'))
-}
-
-function placePoint(first: number, second: number): { lat: number; lng: number; swapped: boolean } | null {
-  if (!Number.isFinite(first) || !Number.isFinite(second)) return null
-  const nearLat = (value: number) => value >= 68 && value <= 70.5
-  const nearLng = (value: number) => value >= 86 && value <= 90
-  let lat = first
-  let lng = second
-  let swapped = false
-  if (nearLng(first) && nearLat(second)) {
-    lat = second
-    lng = first
-    swapped = true
-  }
-  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null
-  return { lat, lng, swapped }
-}
-
 function Icon({ children }: { children: ReactNode }) {
   return (
     <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
@@ -150,12 +130,16 @@ function FlyTo({
   district,
   focusToken,
   jump,
+  onArrive,
 }: {
   district: District | null
   focusToken: number
   jump: { lat: number; lng: number; token: number } | null
+  onArrive?: (token: number) => void
 }) {
   const map = useMap()
+  const onArriveRef = useRef(onArrive)
+  onArriveRef.current = onArrive
 
   useEffect(() => {
     if (!district) return
@@ -164,7 +148,24 @@ function FlyTo({
 
   useEffect(() => {
     if (!jump) return
-    map.flyTo([jump.lat, jump.lng], 16)
+    let alive = true
+    let done = false
+    const finish = () => {
+      if (!alive || done) return
+      const center = map.getCenter()
+      const close = Math.abs(center.lat - jump.lat) < 0.002 && Math.abs(center.lng - jump.lng) < 0.002 && map.getZoom() >= 16
+      if (!close) return
+      done = true
+      map.off('moveend', finish)
+      onArriveRef.current?.(jump.token)
+    }
+    map.on('moveend', finish)
+    map.flyTo([jump.lat, jump.lng], 17)
+    finish()
+    return () => {
+      alive = false
+      map.off('moveend', finish)
+    }
   }, [map, jump])
 
   return null
@@ -539,27 +540,29 @@ function ParcelCardView({
   return (
     <>
       <div className="map-card-head map-card-head--drag" onPointerDown={onDragStart}>
-        {card.kind === 'parcel' ? (
-          <div className="map-card-tabs" role="tablist">
-            <button type="button" role="tab" aria-selected={tab === 'plot'} className={tab === 'plot' ? 'active' : ''} onPointerDown={keepClick} onClick={() => setTab('plot')}>
-              Участок
-            </button>
-            <button type="button" role="tab" aria-selected={tab === 'score'} className={tab === 'score' ? 'active' : ''} onPointerDown={keepClick} onClick={() => setTab('score')}>
-              Оценка
-            </button>
-            <button type="button" role="tab" aria-selected={tab === 'quarter'} className={tab === 'quarter' ? 'active' : ''} onPointerDown={keepClick} onClick={() => setTab('quarter')}>
-              Квартал
-            </button>
-            <button type="button" onPointerDown={keepClick} onClick={() => navigate(`/report?parcel=${parcelId}`)}>
-              Отчёт
-            </button>
-          </div>
-        ) : (
-          <h2>Участок</h2>
-        )}
-        <button type="button" onPointerDown={keepClick} onClick={onClose}>
-          Свернуть
-        </button>
+        <div className="map-card-tabs" role="tablist">
+          {card.kind === 'parcel' ? (
+            <>
+              <button type="button" role="tab" aria-selected={tab === 'plot'} className={tab === 'plot' ? 'active' : ''} onPointerDown={keepClick} onClick={() => setTab('plot')}>
+                Участок
+              </button>
+              <button type="button" role="tab" aria-selected={tab === 'score'} className={tab === 'score' ? 'active' : ''} onPointerDown={keepClick} onClick={() => setTab('score')}>
+                Оценка
+              </button>
+              <button type="button" role="tab" aria-selected={tab === 'quarter'} className={tab === 'quarter' ? 'active' : ''} onPointerDown={keepClick} onClick={() => setTab('quarter')}>
+                Квартал
+              </button>
+              <button type="button" onPointerDown={keepClick} onClick={() => navigate(`/report?parcel=${parcelId}`)}>
+                Отчёт
+              </button>
+            </>
+          ) : (
+            <h2>Участок</h2>
+          )}
+          <button type="button" className="map-card-collapse" onPointerDown={keepClick} onClick={onClose}>
+            Свернуть
+          </button>
+        </div>
       </div>
       <div className="map-card-body">{body}</div>
     </>
@@ -648,6 +651,11 @@ export default function MapPage() {
   const fromDatabase = auth.account?.from_database !== false
   const moderator = auth.account?.role?.code === 'moderator' && !fromDatabase
   const [full, setFull] = useState(false)
+
+  useLayoutEffect(() => {
+    document.body.classList.toggle('map-is-full', full)
+    return () => document.body.classList.remove('map-is-full')
+  }, [full])
   const mapRef = useRef<LeafletMap | null>(null)
   const [focus, setFocus] = useState<District | null>(null)
   const [focusToken, setFocusToken] = useState(0)
@@ -669,9 +677,12 @@ export default function MapPage() {
   const [cardBox, setCardBox] = useState<FloatBox>({ x: 12, y: 12, w: 340, h: 480 })
   const cardDrag = useRef<{ kind: 'move' | 'resize'; x: number; y: number; box: FloatBox } | null>(null)
   const cardPlaced = useRef(false)
-  const [latText, setLatText] = useState('')
-  const [lngText, setLngText] = useState('')
+  const [addressQuery, setAddressQuery] = useState('')
+  const [addressHits, setAddressHits] = useState<AddressHit[]>([])
   const [searchError, setSearchError] = useState('')
+  const [outline, setOutline] = useState<GeoJSON.Geometry | null>(null)
+  const pendingFocus = useRef<{ number: string; lat: number; lng: number; token: number } | null>(null)
+  const revealGen = useRef(0)
   const [mark, setMark] = useState<LatLng | null>(null)
   const [line, setLine] = useState<LatLng[]>([])
   const [cursor, setCursor] = useState<LatLng | null>(null)
@@ -742,31 +753,39 @@ export default function MapPage() {
     setCardBox((current) => growCard(current, rect.width, rect.height))
   }
 
-  useEffect(() => {
-    if (!focusRequest || !verified) return
-    setGlow(focusRequest.number)
-    setJump({ lat: focusRequest.lat, lng: focusRequest.lng, token: focusRequest.token })
+  const revealParcel = (token: number) => {
+    const focus = pendingFocus.current
+    if (!focus || focus.token !== token) return
+    const gen = ++revealGen.current
     setCard({ kind: 'loading' })
     setCardOpen(true)
-    const lookup = fromDatabase ? parcelStoredAtPoint : parcelAtPoint
-    let alive = true
-    lookup(focusRequest.lat, focusRequest.lng)
-      .then(async (parcel) => {
-        if (!alive) return
-        if (!parcel) {
-          setCard({ kind: 'empty' })
-          return
-        }
-        setCard({ kind: 'parcel', parcel })
+    parcelOutline(focus.number)
+      .then((spot) => {
+        if (revealGen.current !== gen) return
+        setOutline(spot.geojson)
+        setGlow(spot.parcel.cadastral_number)
+        setCard({ kind: 'parcel', parcel: spot.parcel })
       })
       .catch((err: unknown) => {
-        if (!alive) return
+        if (revealGen.current !== gen) return
         setCard({ kind: 'error', message: err instanceof Error ? err.message : 'Карточка не открылась' })
       })
-    return () => {
-      alive = false
-    }
-  }, [focusRequest, verified, fromDatabase])
+  }
+
+  const aimParcel = useCallback((target: { number: string; lat: number; lng: number }) => {
+    const token = Date.now()
+    pendingFocus.current = { ...target, token }
+    revealGen.current += 1
+    setOutline(null)
+    setGlow('')
+    setCardOpen(false)
+    setJump({ lat: target.lat, lng: target.lng, token })
+  }, [])
+
+  useEffect(() => {
+    if (!focusRequest || !verified) return
+    aimParcel(focusRequest)
+  }, [focusRequest, verified, aimParcel])
 
   useEffect(() => {
     if (!verified) {
@@ -827,6 +846,7 @@ export default function MapPage() {
 
   function pickParcel(lat: number, lng: number) {
     setGlow('')
+    setOutline(null)
     if (card.kind === 'loading') return
     setCard({ kind: 'loading' })
     const lookup = fromDatabase ? parcelStoredAtPoint : parcelAtPoint
@@ -971,19 +991,22 @@ export default function MapPage() {
     setTool(restingTool(verified))
   }
 
-  function findPoint() {
-    const point = placePoint(readDegrees(latText), readDegrees(lngText))
-    if (!point) {
-      setSearchError('Нужны широта от −90 до 90 и долгота от −180 до 180.')
+  const findAddress = async () => {
+    const query = addressQuery.trim()
+    if (query === '') {
+      setSearchError('Введите адрес, например Кирова 29.')
+      setAddressHits([])
       return
     }
-    if (point.swapped) {
-      setLatText(String(point.lat))
-      setLngText(String(point.lng))
-    }
     setSearchError('')
-    setMark({ lat: point.lat, lng: point.lng })
-    setJump({ lat: point.lat, lng: point.lng, token: Date.now() })
+    try {
+      const hits = await searchAddresses(query)
+      setAddressHits(hits)
+      if (hits.length === 0) setSearchError('Такого адреса нет.')
+    } catch (err) {
+      setAddressHits([])
+      setSearchError(err instanceof Error ? err.message : 'Адрес не найден')
+    }
   }
 
   const drawingLine = tool === 'line' && !lineDone
@@ -1025,23 +1048,10 @@ export default function MapPage() {
       ? walk.message || `Обход закончен. Записано ${walk.saved}.`
       : 'Обход ещё не запускали.')
 
-  const caption = !auth.ready
-    ? 'Открываем карту.'
-    : verified
-      ? layerError || (layer && layer.features.length > 0 ? 'Кадастровая карта.' : 'Кадастровая карта. Участков пока нет.')
-      : 'Четыре района Норильска.'
   const baseLayer = bases[base]
 
   return (
     <main className={full ? 'map-page map-page--full' : 'map-page'}>
-      {full ? null : (
-        <header className="map-heading">
-          <div>
-            <h1>Карта Норильска</h1>
-            <p>{caption}</p>
-          </div>
-        </header>
-      )}
       <div className="map-layout">
         <div className="map-frame" ref={frameRef}>
           <MapContainer
@@ -1061,7 +1071,7 @@ export default function MapPage() {
             {savedView ? null : <FitDistricts />}
             <RememberView />
             <ResizeMap full={full} />
-            <FlyTo district={focus} focusToken={focusToken} jump={jump} />
+            <FlyTo district={focus} focusToken={focusToken} jump={jump} onArrive={revealParcel} />
             <MeasureZoom active={tool === 'line' || tool === 'polygon'} />
             <MapClicks onClick={onMapClick} onMove={onMapMove} onDouble={onMapDouble} />
             <ParcelWindow
@@ -1080,6 +1090,13 @@ export default function MapPage() {
             />
             {visibleLayer && visibleLayer.features.length > 0 ? (
               <GeoJSON key={`${layerKey}:${hiddenCategories.join('|')}:${selectedNumber}:${neighborGlow.join(',')}`} data={visibleLayer} style={(feature) => parcelStyle(feature, selectedNumber, neighborSet)} />
+            ) : null}
+            {outline ? (
+              <GeoJSON
+                key={`outline:${glow}`}
+                data={{ type: 'Feature', geometry: outline, properties: {} } as GeoJSON.Feature}
+                style={{ color: '#1d4e9e', weight: 3, fillColor: '#2f6fed', fillOpacity: 0.82 }}
+              />
             ) : null}
             {districts.map((district) => (
               <CircleMarker
@@ -1144,7 +1161,7 @@ export default function MapPage() {
               ) : null}
             </div>
             <div className="map-dock-item">
-              <button type="button" className={openPanel === 'search' ? 'map-icon active' : 'map-icon'} data-label="Поиск точки по координатам" aria-label="Поиск точки по координатам" onClick={() => togglePanel('search')}>
+              <button type="button" className={openPanel === 'search' ? 'map-icon active' : 'map-icon'} data-label="Поиск по адресу" aria-label="Поиск по адресу" onClick={() => togglePanel('search')}>
                 <Icon>
                   <circle {...iconProps} cx="11" cy="11" r="6" />
                   <path {...iconProps} d="m20 20-3.5-3.5" />
@@ -1155,19 +1172,33 @@ export default function MapPage() {
                   className="map-pop map-search"
                   onSubmit={(event) => {
                     event.preventDefault()
-                    findPoint()
+                    void findAddress()
                   }}
                 >
                   <label>
-                    Широта
-                    <input value={latText} onChange={(event) => setLatText(event.target.value)} inputMode="decimal" placeholder="69.49" />
+                    Адрес
+                    <input value={addressQuery} onChange={(event) => setAddressQuery(event.target.value)} placeholder="Кирова 29" />
                   </label>
-                  <label>
-                    Долгота
-                    <input value={lngText} onChange={(event) => setLngText(event.target.value)} inputMode="decimal" placeholder="88.40" />
-                  </label>
-                  <p className="map-search-hint">Для Норильска широта около 69, долгота около 88.</p>
                   <button type="submit">Найти</button>
+                  {searchError ? <p className="map-search-hint">{searchError}</p> : null}
+                  {addressHits.length > 0 ? (
+                    <ul className="map-address-list">
+                      {addressHits.map((hit) => (
+                        <li key={hit.number}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              aimParcel(hit)
+                              setOpenPanel(null)
+                            }}
+                          >
+                            <strong>{hit.address}</strong>
+                            <span>{hit.number}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </form>
               ) : null}
             </div>
@@ -1302,8 +1333,8 @@ export default function MapPage() {
                 </Icon>
               </button>
             ) : null}
-            {searchError || measureText || (tool !== 'parcel' && tool !== 'none') ? (
-              <p className="map-tool-note">{searchError || measureText || toolHint[tool]}</p>
+            {layerError || measureText || (tool !== 'parcel' && tool !== 'none') ? (
+              <p className="map-tool-note">{layerError || measureText || toolHint[tool]}</p>
             ) : null}
           </div>
           {verified ? (
@@ -1331,6 +1362,7 @@ export default function MapPage() {
                 onClose={() => {
                   setCardOpen(false)
                   setGlow('')
+                  setOutline(null)
                   setQuarterOn(false)
                   setNeighborGlow([])
                 }}

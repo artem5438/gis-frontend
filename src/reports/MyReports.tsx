@@ -130,6 +130,7 @@ export default function MyReports() {
                   score={opened.score}
                   quarter={opened.quarter}
                   charts={opened.charts}
+                  order={opened.body.order}
                   kinds={Object.fromEntries((opened.body.charts ?? []).map((chart) => [chart.title, chart.kind === 'horizontal' || chart.kind === 'pie' || chart.kind === 'donut' || chart.kind === 'bar' ? chart.kind : 'bar']))}
                 />
               </div>
@@ -141,8 +142,8 @@ export default function MyReports() {
                   rows.map((row) => (
                     <article className="profile-doc" key={row.id}>
                       <div>
-                        <div className="profile-value">{row.number}</div>
-                        <p>{row.format.toUpperCase()} · {when(row.created_at)}</p>
+                        <div className="profile-value">{row.title?.trim() || row.number}</div>
+                        <p>{row.title?.trim() ? `${row.number} · ` : ''}{row.format.toUpperCase()} · {when(row.created_at)}</p>
                       </div>
                       <div className="profile-doc-actions">
                         <button type="button" onClick={() => void show(row.id)}>Просмотр</button>

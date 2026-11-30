@@ -201,6 +201,23 @@ export type ParcelQuarter = {
   uses: QuarterSlice[] | null
 }
 
+export type AddressHit = { number: string; address: string; lat: number; lng: number }
+
+export async function searchAddresses(query: string): Promise<AddressHit[]> {
+  const params = new URLSearchParams({ q: query })
+  const response = await send(`/api/parcels/address?${params}`)
+  if (!response.ok) throw new Error(await readError(response))
+  const rows = (await response.json()) as AddressHit[]
+  return rows ?? []
+}
+
+export async function parcelOutline(number: string): Promise<{ parcel: ParcelCard; geojson: GeoJSON.Geometry }> {
+  const params = new URLSearchParams({ number })
+  const response = await send(`/api/parcels/outline?${params}`)
+  if (!response.ok) throw new Error(await readError(response))
+  return (await response.json()) as { parcel: ParcelCard; geojson: GeoJSON.Geometry }
+}
+
 export async function parcelQuarter(id: number): Promise<ParcelQuarter> {
   const response = await send(`/api/parcels/${id}/quarter`)
   if (!response.ok) throw new Error(await readError(response))
@@ -212,6 +229,8 @@ export type AnalyticsCell = {
   category: string
   count: number
   area_ha: number
+  area_n: number
+  cost_sum: number
 }
 
 export async function analytics(): Promise<AnalyticsCell[]> {
@@ -359,6 +378,9 @@ export type ReportDocument = {
   formed_on: string
   author: string
   number: string
+  order?: string[]
+  note?: string
+  show_note?: boolean
   passport: ReportLine[]
   score?: ReportSection | null
   quarter?: ReportSection | null
@@ -372,6 +394,7 @@ export type SavedReport = {
   quarter: boolean
   charts: boolean
   created_at: string
+  title?: string
   body?: ReportDocument
 }
 
@@ -384,7 +407,7 @@ export async function reportDraft(target: { parcel?: string; number?: string }):
   return (await response.json()) as { parcel_id: number; body: ReportDocument }
 }
 
-export async function saveReport(body: { id?: number; parcel_id: number; format: 'pdf' | 'docx'; score: boolean; quarter: boolean; charts: boolean; chart_kinds: Record<string, string> }): Promise<SavedReport> {
+export async function saveReport(body: { id?: number; parcel_id: number; format: 'pdf' | 'docx'; score: boolean; quarter: boolean; charts: boolean; chart_kinds: Record<string, string>; order: string[]; title: string; note: string; show_note: boolean }): Promise<SavedReport> {
   const response = await send('/api/reports', { method: 'POST', body: JSON.stringify(body) })
   if (!response.ok) throw new Error(await readError(response))
   return (await response.json()) as SavedReport

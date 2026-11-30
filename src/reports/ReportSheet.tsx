@@ -2,6 +2,30 @@ import type { ReportDocument, ReportLine, ReportSlice } from '../auth/api'
 
 export type ChartKind = 'bar' | 'horizontal' | 'pie' | 'donut'
 
+export const reportBlockOrder = ['header', 'passport', 'score', 'quarter', 'charts', 'note'] as const
+export type ReportBlock = (typeof reportBlockOrder)[number]
+
+export const reportBlockLabel: Record<ReportBlock, string> = {
+  header: 'Шапка',
+  passport: 'Паспорт',
+  score: 'Балл',
+  quarter: 'Квартал',
+  charts: 'Графики квартала',
+  note: 'Заметка',
+}
+
+export function reportOrder(order?: string[]): ReportBlock[] {
+  const allowed = new Set<string>(reportBlockOrder)
+  const next: ReportBlock[] = []
+  for (const id of order ?? []) {
+    if (allowed.has(id) && !next.includes(id as ReportBlock)) next.push(id as ReportBlock)
+  }
+  for (const id of reportBlockOrder) {
+    if (!next.includes(id)) next.push(id)
+  }
+  return next
+}
+
 function field(line: ReportLine) {
   return (
     <div className="report-field" key={line.label}>
@@ -76,46 +100,74 @@ export default function ReportSheet({
   quarter,
   charts,
   kinds,
+  order,
 }: {
   doc: ReportDocument
   score: boolean
   quarter: boolean
   charts: boolean
   kinds: Record<string, ChartKind>
+  order?: string[]
 }) {
-  return (
-    <article className="report-sheet">
-      <header className="report-sheet-head">
-        <h2>{doc.title}</h2>
-        <p className="report-sheet-number">{doc.number}</p>
-        <p>Дата: {doc.formed_on}</p>
-        <p>Сформировал: {doc.author.trim() || 'не указан'}</p>
-      </header>
-      <section>
-        <h3>Паспорт</h3>
-        {doc.passport.map(field)}
-      </section>
-      {score && doc.score ? (
-        <section>
+  const chartViews = (doc.charts ?? [])
+    .filter((chart) => chart.slices.length > 0)
+    .map((chart) => (
+      <ChartView key={chart.title} title={chart.title} kind={kinds[chart.title] ?? (chart.kind as ChartKind) ?? 'bar'} slices={chart.slices} />
+    ))
+  const block = (id: ReportBlock) => {
+    if (id === 'header') {
+      return (
+        <header className="report-sheet-head" key={id}>
+          <h2>{doc.title}</h2>
+          <p className="report-sheet-number">{doc.number}</p>
+          <p>Дата: {doc.formed_on}</p>
+          <p>Сформировал: {doc.author.trim() || 'не указан'}</p>
+        </header>
+      )
+    }
+    if (id === 'passport') {
+      return (
+        <section key={id}>
+          <h3>Паспорт</h3>
+          {doc.passport.map(field)}
+        </section>
+      )
+    }
+    if (id === 'score' && score && doc.score) {
+      return (
+        <section key={id}>
           <h3>{doc.score.title}</h3>
           {doc.score.note ? <p className="report-sheet-note">{doc.score.note}</p> : null}
           {(doc.score.lines ?? []).map(field)}
         </section>
-      ) : null}
-      {quarter && doc.quarter ? (
-        <section>
+      )
+    }
+    if (id === 'quarter' && quarter && doc.quarter) {
+      return (
+        <section key={id}>
           <h3>{doc.quarter.title}</h3>
           {doc.quarter.note ? <p className="report-sheet-note">{doc.quarter.note}</p> : null}
           {(doc.quarter.lines ?? []).map(field)}
-          {charts
-            ? (doc.charts ?? [])
-                .filter((chart) => chart.slices.length > 0)
-                .map((chart) => (
-                  <ChartView key={chart.title} title={chart.title} kind={kinds[chart.title] ?? (chart.kind as ChartKind) ?? 'bar'} slices={chart.slices} />
-                ))
-            : null}
         </section>
-      ) : null}
-    </article>
-  )
+      )
+    }
+    if (id === 'charts' && charts && quarter && chartViews.length > 0) {
+      return (
+        <section key={id}>
+          <h3>Графики квартала</h3>
+          {chartViews}
+        </section>
+      )
+    }
+    if (id === 'note' && doc.show_note) {
+      return (
+        <section key={id}>
+          <h3>Заметка</h3>
+          {doc.note?.trim() ? <p className="report-sheet-text">{doc.note}</p> : null}
+        </section>
+      )
+    }
+    return null
+  }
+  return <article className="report-sheet">{reportOrder(order ?? doc.order).map(block)}</article>
 }

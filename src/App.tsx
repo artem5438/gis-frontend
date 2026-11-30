@@ -11,6 +11,7 @@ import RegisterPage from './pages/RegisterPage'
 import ReportPage from './pages/ReportPage'
 import ReviewPage from './pages/ReviewPage'
 import { useAuth } from './auth/AuthContext'
+import { NavGuard } from './reports/navGuard'
 
 function PendingNotice() {
   const auth = useAuth()
@@ -51,6 +52,7 @@ function SiteFooter() {
 
 export default function App() {
   return (
+    <NavGuard>
     <div className="app-shell">
       <AppNavbar />
       <PendingNotice />
@@ -70,5 +72,6 @@ export default function App() {
       </AssistantProvider>
       <SiteFooter />
     </div>
+    </NavGuard>
   )
 }
