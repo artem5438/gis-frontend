@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { askAssistant, type AssistantSource } from '../auth/api'
+import { askAssistant, type Account, type AssistantSource } from '../auth/api'
 import DocumentPreview from './DocumentPreview'
 import ReportLaunch from '../reports/ReportLaunch'
 import { useAuth } from '../auth/AuthContext'
@@ -35,22 +35,100 @@ export function useParcelFocus(): ParcelFocus | null {
   return useContext(ChatContext)?.focus ?? null
 }
 
+const chatLimit = 40
+
+function chatStorageKey(accountId: number | undefined): string {
+  return accountId ? `norilsk-assistant-chat:${accountId}` : 'norilsk-assistant-chat:guest'
+}
+
+function readChatLines(key: string): ChatLine[] {
+  try {
+    const raw = sessionStorage.getItem(key)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    return parsed.flatMap(readChatLine).slice(-chatLimit)
+  } catch {
+    return []
+  }
+}
+
+function readChatLine(value: unknown): ChatLine[] {
+  if (!value || typeof value !== 'object') return []
+  const row = value as { id?: unknown; role?: unknown; text?: unknown; sources?: unknown; plot?: unknown }
+  if (typeof row.id !== 'string' || (row.role !== 'user' && row.role !== 'assistant') || typeof row.text !== 'string') return []
+  const line: ChatLine = { id: row.id, role: row.role, text: row.text }
+  const sources = readStoredSources(row.sources)
+  if (sources.length > 0) line.sources = sources
+  const plot = readStoredPlot(row.plot)
+  if (plot) line.plot = plot
+  return [line]
+}
+
+function readStoredSources(value: unknown): AssistantSource[] {
+  if (!Array.isArray(value)) return []
+  const sources: AssistantSource[] = []
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue
+    const row = item as { id?: unknown; title?: unknown; kind?: unknown }
+    if (typeof row.id !== 'number' || typeof row.title !== 'string' || row.title.trim() === '') continue
+    sources.push({ id: row.id, title: row.title, kind: typeof row.kind === 'string' ? row.kind : '' })
+  }
+  return sources
+}
+
+function readStoredPlot(value: unknown): ChatLine['plot'] {
+  if (!value || typeof value !== 'object') return undefined
+  const row = value as { number?: unknown; lat?: unknown; lng?: unknown }
+  if (typeof row.number !== 'string' || row.number === '') return undefined
+  if (typeof row.lat !== 'number' || typeof row.lng !== 'number') return undefined
+  if (!Number.isFinite(row.lat) || !Number.isFinite(row.lng)) return undefined
+  return { number: row.number, lat: row.lat, lng: row.lng }
+}
+
+function writeChatLines(key: string, lines: ChatLine[]) {
+  try {
+    sessionStorage.setItem(key, JSON.stringify(lines.slice(-chatLimit)))
+  } catch {
+    // Вкладка не приняла запись. Диалог всё равно остаётся на экране.
+  }
+}
+
 export function AssistantProvider({ children }: { children: ReactNode }) {
+  const auth = useAuth()
+  const linesKey = useRef('')
   const [lines, setLines] = useState<ChatLine[]>([])
   const [pending, setPending] = useState(false)
   const [focus, setFocus] = useState<ParcelFocus | null>(null)
 
+  useEffect(() => {
+    if (!auth.ready) return
+    const key = chatStorageKey(auth.account?.id)
+    linesKey.current = key
+    setLines(readChatLines(key))
+    setPending(false)
+  }, [auth.ready, auth.account?.id])
+
+  const remember = (next: ChatLine[] | ((current: ChatLine[]) => ChatLine[])) => {
+    setLines((current) => {
+      const resolved = typeof next === 'function' ? next(current) : next
+      const trimmed = resolved.slice(-chatLimit)
+      if (linesKey.current) writeChatLines(linesKey.current, trimmed)
+      return trimmed
+    })
+  }
+
   const send = async (text: string) => {
     const message = text.trim()
     if (!message || pending) return
-    setLines((current) => [...current, { id: crypto.randomUUID(), role: 'user', text: message }])
+    remember((current) => [...current, { id: crypto.randomUUID(), role: 'user', text: message }])
     setPending(true)
     try {
       const reply = await askAssistant(message)
-      setLines((current) => [...current, { id: crypto.randomUUID(), role: 'assistant', text: reply.answer, sources: reply.sources, plot: reply.plot }])
+      remember((current) => [...current, { id: crypto.randomUUID(), role: 'assistant', text: reply.answer, sources: reply.sources, plot: reply.plot }])
     } catch (error) {
       const note = error instanceof Error ? error.message : 'Модель не ответила'
-      setLines((current) => [...current, { id: crypto.randomUUID(), role: 'assistant', text: note }])
+      remember((current) => [...current, { id: crypto.randomUUID(), role: 'assistant', text: note }])
     } finally {
       setPending(false)
     }
@@ -63,10 +141,14 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   return <ChatContext.Provider value={{ lines, pending, focus, send, showOnMap }}>{children}</ChatContext.Provider>
 }
 
-function greeting(fullName: string | undefined): string {
-  const name = fullName?.trim()
-  if (name) return `Здравствуйте, ${name}. Чем могу помочь?`
-  return 'Здравствуйте. Чем могу помочь?'
+function greeting(account: Account | null): string {
+  const name = account?.full_name?.trim()
+  if (account?.role) {
+    if (name) return `Здравствуйте, ${name}. Чем могу помочь?`
+    return 'Здравствуйте. Чем могу помочь?'
+  }
+  if (name) return `Здравствуйте, ${name}. Пока роль не назначена, я могу коротко рассказать о сайте и подсказать, как оставить заявку.`
+  return 'Здравствуйте. Я могу коротко рассказать о сайте. Чтобы открыть участки, войдите и оставьте заявку на роль.'
 }
 
 export function AssistantDialog({ tall, onDragStart, onClose, onReveal }: { tall?: boolean; onDragStart?: (event: ReactPointerEvent) => void; onClose?: () => void; onReveal?: () => void }) {
@@ -76,7 +158,7 @@ export function AssistantDialog({ tall, onDragStart, onClose, onReveal }: { tall
   const [draft, setDraft] = useState('')
   const [preview, setPreview] = useState<AssistantSource | null>(null)
   const threadRef = useRef<HTMLDivElement>(null)
-  const welcome = greeting(auth.account?.full_name)
+  const welcome = greeting(auth.account)
   const thread = [{ id: 'welcome', role: 'assistant' as const, text: welcome }, ...chat.lines]
 
   useEffect(() => {

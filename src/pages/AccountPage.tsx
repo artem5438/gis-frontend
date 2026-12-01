@@ -95,56 +95,62 @@ export default function AccountPage() {
               </div>
             </div>
           ))}
-          <div className="profile-row">
-            <div>
-              <div className="profile-label">Прорисовка земли</div>
-              <p>{reachNotes[reach]}</p>
-            </div>
-            <div className="profile-reach" role="group" aria-label="Прорисовка земли">
-              {(Object.keys(reachLabels) as DrawReach[]).map((item) => (
+          {account.role ? (
+            <>
+              <div className="profile-row">
+                <div>
+                  <div className="profile-label">Прорисовка земли</div>
+                  <p>{reachNotes[reach]}</p>
+                </div>
+                <div className="profile-reach" role="group" aria-label="Прорисовка земли">
+                  {(Object.keys(reachLabels) as DrawReach[]).map((item) => (
+                    <button
+                      key={item}
+                      type="button"
+                      className={reach === item ? 'active' : ''}
+                      onClick={() => {
+                        setSaved(false)
+                        setReach(item)
+                      }}
+                    >
+                      {reachLabels[item]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="profile-row">
+                <div>
+                  <div className="profile-label">Хотите получать информацию из нашей базы данных?</div>
+                  <p>Включённый переключатель открывает карточку сохранённого участка. Выключенный спрашивает официальную карту.</p>
+                </div>
                 <button
-                  key={item}
                   type="button"
-                  className={reach === item ? 'active' : ''}
+                  className={fromDatabase ? 'source-switch on' : 'source-switch'}
+                  role="switch"
+                  aria-checked={fromDatabase}
+                  aria-label="Получать информацию из нашей базы данных"
                   onClick={() => {
                     setSaved(false)
-                    setReach(item)
+                    setSource(!fromDatabase)
                   }}
                 >
-                  {reachLabels[item]}
+                  <span />
                 </button>
-              ))}
-            </div>
-          </div>
-          <div className="profile-row">
-            <div>
-              <div className="profile-label">Хотите получать информацию из нашей базы данных?</div>
-              <p>Включённый переключатель открывает карточку сохранённого участка. Выключенный спрашивает официальную карту.</p>
-            </div>
-            <button
-              type="button"
-              className={fromDatabase ? 'source-switch on' : 'source-switch'}
-              role="switch"
-              aria-checked={fromDatabase}
-              aria-label="Получать информацию из нашей базы данных"
-              onClick={() => {
-                setSaved(false)
-                setSource(!fromDatabase)
-              }}
-            >
-              <span />
-            </button>
-          </div>
-          {account.role ? <DocumentLibrary /> : null}
+              </div>
+              <DocumentLibrary />
+            </>
+          ) : null}
           {account.verification_status === 'verified' ? <MyReports /> : null}
         </div>
-        <div className="profile-save">
-          {sourceError ? <Alert variant="danger">{sourceError}</Alert> : null}
-          {saved ? <p className="auth-note">Сохранено.</p> : null}
-          <Button type="button" className="auth-submit" disabled={(!sourceChanged && !reachChanged) || sourcePending} onClick={saveSource}>
-            Сохранить изменения
-          </Button>
-        </div>
+        {account.role ? (
+          <div className="profile-save">
+            {sourceError ? <Alert variant="danger">{sourceError}</Alert> : null}
+            {saved ? <p className="auth-note">Сохранено.</p> : null}
+            <Button type="button" className="auth-submit" disabled={(!sourceChanged && !reachChanged) || sourcePending} onClick={saveSource}>
+              Сохранить изменения
+            </Button>
+          </div>
+        ) : null}
         {waiting ? (
           <p className="auth-note">Заявка отправлена. Сайт можно смотреть дальше, решение появится после проверки.</p>
         ) : null}
